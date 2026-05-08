@@ -30,21 +30,44 @@ The 4 logical GPUs are simulated on a single physical card (e.g. RTX 4060 8 GB).
 
 ## Quick start
 
+### 1. Create a virtual environment with uv
+
 ```bash
-pip install -r requirements.txt
+# Install uv if you don't have it yet
+curl -Lsf https://astral.sh/uv/install.sh | sh
 
-# Start the broker
+# Create venv and install all dependencies
+uv venv .venv
+source .venv/bin/activate
+uv pip install -r requirements.txt
+```
+
+### 2. Start the broker
+
+```bash
 uvicorn broker.api:app --reload
+```
 
-# Open the dashboard
-open http://localhost:8000          # or xdg-open on Linux
+Server starts on http://localhost:8000 — open that in a browser to see the live dashboard.
 
-# In another terminal — submit a burst of 20 jobs
+### 3. Submit a burst of jobs (separate terminal)
+
+```bash
+source .venv/bin/activate
 python examples/submit.py
+```
 
-# Run tests (no GPU required)
+Fires 20 jobs with varied memory footprints and polls until all complete. Watch the Gantt chart fill up in the browser while it runs.
+
+### 4. Run the test suite (no GPU required)
+
+```bash
 pytest
 ```
+
+Workers fall back to `time.sleep()` when CUDA is unavailable, so the full suite runs on CPU.
+
+---
 
 ### Environment variables
 
@@ -52,6 +75,11 @@ pytest
 |---|---|---|
 | `GPU_BROKER_N_GPUS` | `4` | Number of logical GPU slices |
 | `GPU_BROKER_MEM_MB` | `1536` | VRAM budget per slice (MB) |
+
+Example — 3 larger slices:
+```bash
+GPU_BROKER_N_GPUS=3 GPU_BROKER_MEM_MB=2048 uvicorn broker.api:app --reload
+```
 
 ---
 
