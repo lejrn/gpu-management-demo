@@ -26,6 +26,8 @@ The 4 logical GPUs are simulated on a single physical card (e.g. RTX 4060 8 GB).
               ↑ scheduled by GPUBroker using best-fit bin-packing
 ```
 
+![mini-gpu-broker dashboard](dashboard.gif)
+
 ---
 
 ## Quick start
