@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mini-gpu-broker</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    h1 { font-size: 1.4rem; font-weight: 600; letter-spacing: 0.02em; }
+    h2 { font-size: 0.85rem; font-weight: 600; text-transform: uppercase;
+         letter-spacing: 0.08em; color: #94a3b8; margin-bottom: 12px; }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #1e293b;
+    }
+    .badge {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      background: #1e3a5f;
+      color: #60a5fa;
+      font-weight: 500;
+    }
+    .live-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      animation: pulse 1.5s infinite;
+      margin-left: auto;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: #1a1f2e;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 18px;
+    }
+
+    /* ── NVML panel ── */
+    .nvml-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .stat-box {
+      background: #0f1117;
+      border-radius: 8px;
+      padding: 12px;
+      text-align: center;
+    }
+    .stat-val {
+      font-size: 1.6rem;
+      font-weight: 700;
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+    .stat-lbl { font-size: 0.72rem; color: #64748b; }
+    .green { color: #22c55e; }
+    .blue  { color: #60a5fa; }
+    .amber { color: #f59e0b; }
+    .red   { color: #f87171; }
+
+    /* ── broker stat strip ── */
+    .broker-strip {
+      display: flex;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .bstat { display: flex; flex-direction: column; }
+    .bstat-val { font-size: 1.3rem; font-weight: 700; }
+    .bstat-lbl { font-size: 0.72rem; color: #64748b; }
+
+    /* ── Gantt ── */
+    .gantt-wrap { width: 100%; overflow: hidden; position: relative; }
+    canvas#gantt { width: 100%; display: block; border-radius: 6px; }
+
+    /* ── Logical GPU rows ── */
+    .gpu-rows { display: flex; flex-direction: column; gap: 8px; }
+    .gpu-row {
+      display: flex; align-items: center; gap: 10px;
+      background: #0f1117; border-radius: 8px; padding: 10px 14px;
+    }
+    .gpu-label { font-size: 0.8rem; font-weight: 600; width: 48px; flex-shrink: 0; }
+    .mem-bar-wrap {
+      flex: 1; height: 18px; background: #1e293b;
+      border-radius: 4px; overflow: hidden; position: relative;
+    }
+    .mem-bar { height: 100%; border-radius: 4px; transition: width 0.4s ease; }
+    .mem-text {
+      font-size: 0.72rem; color: #94a3b8;
+      white-space: nowrap; flex-shrink: 0; width: 130px; text-align: right;
+    }
+    .job-chips { display: flex; gap: 4px; flex-wrap: wrap; min-width: 60px; }
+    .chip {
+      font-size: 0.65rem; padding: 1px 6px; border-radius: 4px;
+      font-family: monospace;
+    }
+
+    /* ── Job table ── */
+    table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+    th {
+      text-align: left; padding: 6px 10px;
+      color: #64748b; font-weight: 500; border-bottom: 1px solid #1e293b;
+    }
+    td { padding: 7px 10px; border-bottom: 1px solid #0f1117; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #1e293b22; }
+
+    .status-badge {
+      display: inline-block;
+      font-size: 0.68rem; padding: 1px 7px;
+      border-radius: 9999px; font-weight: 600; text-transform: uppercase;
+    }
+    .s-queued    { background: #1e3a5f; color: #60a5fa; }
+    .s-running   { background: #14532d; color: #4ade80; }
+    .s-completed { background: #1a2e1a; color: #86efac; }
+    .s-failed    { background: #3b1a1a; color: #fca5a5; }
+    .s-cancelled { background: #2a2a2a; color: #94a3b8; }
+
+    .device-name {
+      font-size: 0.78rem; color: #94a3b8; margin-left: 8px; font-weight: 400;
+    }
+
+    /* full-width card */
+    .full { grid-column: 1 / -1; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>mini-gpu-broker</h1>
+  <span class="badge">Nebius demo</span>
+  <span id="device-name" class="device-name">—</span>
+  <span class="live-dot" title="Live"></span>
+</header>
+
+<!-- Row 1: NVML + broker stats -->
+<div class="grid">
+  <div class="card">
+    <h2>Physical GPU — NVML</h2>
+    <div class="nvml-grid">
+      <div class="stat-box">
+        <div class="stat-val green" id="gpu-util">—</div>
+        <div class="stat-lbl">SM util %</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val blue" id="mem-used">—</div>
+        <div class="stat-lbl">VRAM used MB</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val amber" id="temp">—</div>
+        <div class="stat-lbl">Temp °C</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val red" id="power">—</div>
+        <div class="stat-lbl">Power W</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Broker Stats</h2>
+    <div class="broker-strip">
+      <div class="bstat"><span class="bstat-val blue"  id="b-submitted">0</span><span class="bstat-lbl">submitted</span></div>
+      <div class="bstat"><span class="bstat-val amber" id="b-queued">0</span><span class="bstat-lbl">queued</span></div>
+      <div class="bstat"><span class="bstat-val green" id="b-running">0</span><span class="bstat-lbl">running</span></div>
+      <div class="bstat"><span class="bstat-val"       id="b-completed">0</span><span class="bstat-lbl">completed</span></div>
+      <div class="bstat"><span class="bstat-val red"   id="b-failed">0</span><span class="bstat-lbl">failed</span></div>
+      <div class="bstat"><span class="bstat-val"       id="b-avg">0s</span><span class="bstat-lbl">avg runtime</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- Row 2: Gantt + logical GPUs -->
+<div class="grid" style="margin-bottom:16px;">
+  <div class="card full">
+    <h2>Logical GPU Allocation</h2>
+    <div class="gpu-rows" id="gpu-rows"></div>
+  </div>
+</div>
+
+<!-- Row 3: Gantt timeline -->
+<div class="grid" style="margin-bottom:16px;">
+  <div class="card full">
+    <h2>Job Timeline (last 90 s)</h2>
+    <div class="gantt-wrap">
+      <canvas id="gantt" height="160"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- Row 4: job table -->
+<div class="grid">
+  <div class="card full">
+    <h2>Recent Jobs</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th><th>Label</th><th>GPU</th>
+          <th>Mem (MB)</th><th>Duration</th><th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="job-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ── palette for logical GPU chips / Gantt bars ──────────────────────────────
+const GPU_COLORS = ['#3b82f6','#a855f7','#22d3ee','#f59e0b'];
+const STATUS_COLORS = {
+  queued:'#60a5fa', running:'#4ade80', completed:'#86efac',
+  failed:'#f87171', cancelled:'#94a3b8'
+};
+
+// ── Gantt state ─────────────────────────────────────────────────────────────
+const WINDOW_S = 90;
+const ganttJobs = {};   // job_id → {gpu, start, end, color, label}
+let gpuOrder = [];      // e.g. ['lg-0','lg-1','lg-2','lg-3']
+
+function recordGantt(jobs) {
+  jobs.forEach(j => {
+    if (!j.started_at) return;
+    if (!ganttJobs[j.job_id]) {
+      const idx = gpuOrder.indexOf(j.assigned_gpu);
+      ganttJobs[j.job_id] = {
+        gpu:   j.assigned_gpu,
+        start: new Date(j.started_at + 'Z').getTime(),
+        end:   null,
+        color: GPU_COLORS[idx % GPU_COLORS.length] || '#60a5fa',
+        label: j.label || j.job_id,
+        mem:   j.required_mem_mb,
+      };
+    }
+    if (j.completed_at) {
+      ganttJobs[j.job_id].end = new Date(j.completed_at + 'Z').getTime();
+    }
+  });
+}
+
+function drawGantt() {
+  const canvas = document.getElementById('gantt');
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.parentElement.clientWidth;
+  const nRows = gpuOrder.length || 4;
+  const rowH = 34;
+  const labelW = 52;
+  const axisH = 22;
+  const H = nRows * rowH + axisH;
+
+  canvas.width  = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.height = H + 'px';
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const now = Date.now();
+  const t0  = now - WINDOW_S * 1000;
+
+  // background
+  ctx.fillStyle = '#0f1117';
+  ctx.fillRect(0, 0, W, H);
+
+  // grid lines every 15s
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1;
+  for (let s = 0; s <= WINDOW_S; s += 15) {
+    const x = labelW + ((s * 1000) / (WINDOW_S * 1000)) * (W - labelW);
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - axisH); ctx.stroke();
+  }
+
+  // GPU row labels + bars
+  Object.values(ganttJobs).forEach(entry => {
+    const row = gpuOrder.indexOf(entry.gpu);
+    if (row < 0) return;
+    const y = row * rowH + 4;
+    const barH = rowH - 8;
+
+    const startX = labelW + Math.max(0, (entry.start - t0) / (WINDOW_S * 1000)) * (W - labelW);
+    const endMs  = entry.end || now;
+    const endX   = labelW + Math.min(1, (endMs - t0) / (WINDOW_S * 1000)) * (W - labelW);
+    if (endX < labelW || startX > W) return;
+
+    ctx.globalAlpha = entry.end ? 0.65 : 1.0;
+    ctx.fillStyle = entry.color;
+    ctx.beginPath();
+    ctx.roundRect(Math.max(labelW, startX), y, Math.max(4, endX - startX), barH, 4);
+    ctx.fill();
+
+    // label inside bar if wide enough
+    const barW = endX - startX;
+    if (barW > 32) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#0f1117';
+      ctx.font = `600 10px monospace`;
+      ctx.fillText(
+        entry.label.substring(0, Math.floor(barW / 7)),
+        Math.max(labelW, startX) + 4,
+        y + barH / 2 + 4
+      );
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // GPU labels
+  ctx.font = '600 11px monospace';
+  gpuOrder.forEach((gid, row) => {
+    const y = row * rowH + rowH / 2 + 4;
+    ctx.fillStyle = GPU_COLORS[row % GPU_COLORS.length];
+    ctx.fillText(gid, 4, y);
+  });
+
+  // time axis
+  const axisY = H - axisH + 4;
+  ctx.fillStyle = '#64748b';
+  ctx.font = '10px monospace';
+  for (let s = 0; s <= WINDOW_S; s += 15) {
+    const x = labelW + (s / WINDOW_S) * (W - labelW);
+    const label = s === 0 ? '-90s' : s === WINDOW_S ? 'now' : `-${WINDOW_S - s}s`;
+    ctx.fillText(label, x - 14, axisY + 14);
+  }
+}
+
+// ── GPU allocation rows ──────────────────────────────────────────────────────
+function renderGPURows(gpus) {
+  const container = document.getElementById('gpu-rows');
+  container.innerHTML = '';
+  gpus.forEach((g, i) => {
+    const pct = g.utilization_pct;
+    const color = GPU_COLORS[i % GPU_COLORS.length];
+    const chips = g.running_jobs.map(id =>
+      `<span class="chip" style="background:${color}22;color:${color}">${id}</span>`
+    ).join('');
+
+    container.innerHTML += `
+      <div class="gpu-row">
+        <span class="gpu-label" style="color:${color}">${g.gpu_id}</span>
+        <div class="mem-bar-wrap">
+          <div class="mem-bar" style="width:${pct}%;background:${color}88"></div>
+        </div>
+        <span class="mem-text">${g.used_mem_mb} / ${g.total_mem_mb} MB (${pct}%)</span>
+        <div class="job-chips">${chips || '<span style="color:#334155;font-size:.7rem">idle</span>'}</div>
+      </div>`;
+  });
+}
+
+// ── Job table ────────────────────────────────────────────────────────────────
+function renderJobTable(jobs) {
+  const tbody = document.getElementById('job-tbody');
+  const recent = [...jobs]
+    .sort((a, b) => new Date(b.submitted_at) - new Date(a.submitted_at))
+    .slice(0, 40);
+
+  tbody.innerHTML = recent.map(j => {
+    const dur = (j.started_at && j.completed_at)
+      ? ((new Date(j.completed_at) - new Date(j.started_at)) / 1000).toFixed(1) + 's'
+      : j.started_at ? 'running…' : '—';
+    const gpu = j.assigned_gpu || '—';
+    return `<tr>
+      <td style="font-family:monospace">${j.job_id}</td>
+      <td>${j.label || '—'}</td>
+      <td>${gpu}</td>
+      <td>${j.required_mem_mb}</td>
+      <td>${dur}</td>
+      <td><span class="status-badge s-${j.status}">${j.status}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+// ── Fetch + update cycle ─────────────────────────────────────────────────────
+async function tick() {
+  try {
+    const [metricsRes, jobsRes] = await Promise.all([
+      fetch('/metrics'),
+      fetch('/jobs'),
+    ]);
+    const metrics = await metricsRes.json();
+    const jobs    = await jobsRes.json();
+
+    const pg = metrics.physical_gpu;
+    document.getElementById('device-name').textContent = pg.device_name || '';
+    document.getElementById('gpu-util').textContent  = pg.gpu_utilization_pct + '%';
+    document.getElementById('mem-used').textContent  = pg.memory_used_mb;
+    document.getElementById('temp').textContent      = pg.temperature_c + '°';
+    document.getElementById('power').textContent     = pg.power_draw_w + 'W';
+
+    const b = metrics.broker;
+    document.getElementById('b-submitted').textContent = b.total_submitted;
+    document.getElementById('b-queued').textContent    = b.queued;
+    document.getElementById('b-running').textContent   = b.running;
+    document.getElementById('b-completed').textContent = b.completed;
+    document.getElementById('b-failed').textContent    = b.failed;
+    document.getElementById('b-avg').textContent       = b.avg_runtime_s + 's';
+
+    gpuOrder = metrics.logical_gpus.map(g => g.gpu_id);
+    renderGPURows(metrics.logical_gpus);
+    recordGantt(jobs);
+    drawGantt();
+    renderJobTable(jobs);
+  } catch (e) {
+    console.warn('fetch error', e);
+  }
+}
+
+tick();
+setInterval(tick, 1000);
+window.addEventListener('resize', drawGantt);
+</script>
+</body>
+</html>
