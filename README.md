@@ -2,7 +2,7 @@
 
 A miniature GPU-cloud control plane that schedules multi-tenant jobs onto a pool of **logical GPU slices** carved out of a single physical GPU — with live NVML telemetry and a Gantt dashboard.
 
-Built as a portfolio demo for Nebius-style GPU infrastructure engineering.
+Built as a portfolio demo for GPU cloud infrastructure engineering.
 
 ---
 
